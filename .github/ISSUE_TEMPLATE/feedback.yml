@@ -1,0 +1,51 @@
+name: EdgeBench feedback
+description: Report an import problem, a feature request, or a useful workflow.
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying EdgeBench. Please do not attach confidential benchmark logs, prompts, generated text, API keys, or personally identifying information.
+  - type: dropdown
+    id: format
+    attributes:
+      label: What did you analyze?
+      options:
+        - My own llama.cpp benchmark
+        - My own vLLM benchmark
+        - My own Qualcomm QNN or Genie trace
+        - My own generic CSV or JSON
+        - Included KAIST benchmark archive
+        - Illustrative LLM comparison demo
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: What happened?
+      options:
+        - I completed the analysis
+        - I could import data but could not complete the analysis
+        - Import failed
+        - I was exploring the tool without my own data
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What were you trying to accomplish?
+      description: Describe the decision or report you wanted to make, without sharing private data.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What should change?
+      description: For bugs, include steps, expected behavior, and a sanitized minimal example if possible.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser / benchmark tool version (optional)

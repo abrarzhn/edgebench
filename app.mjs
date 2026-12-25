@@ -1,7 +1,7 @@
-import {importTrace,analyzeRuns,promptGroups,detectJumps,normalizedCSV,summaryCSV,promptCSV,reportMarkdown,MAX_ROWS,MAX_CHARS} from './engine.mjs';
+import {importTrace,analyzeRuns,promptGroups,detectJumps,normalizedCSV,summaryCSV,promptCSV,reportMarkdown,benchmarkCSV,BENCH_METRICS,contextDescription,MAX_ROWS,MAX_CHARS} from './engine.mjs';
 const $=id=>document.getElementById(id);
 const colors=['#1668D3','#BB5A15','#0A8B83','#7355C6','#C33C68','#587187','#8B7510','#2358AB'];
-let runs=[],kind='latency',warmup=0,threshold=.30,chartMode='distribution',scale='log',demoCache=null,nextId=0,loading=false;
+let runs=[],kind='latency',warmup=0,threshold=.30,chartMode='distribution',scale='log',demoCache=null,benchCache=null,benchMetric=null,nextId=0,loading=false;
 const nfmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
 const num=(v,d=2)=>v===null||v===undefined||!Number.isFinite(v)?'—':v!==0&&Math.abs(v)<.001?v.toExponential(2):new Intl.NumberFormat('en-US',{maximumFractionDigits:d}).format(v);
 const pct=x=>num(x*100,1)+'%';
@@ -33,11 +33,20 @@ async function importFiles(files){
   if(successes){kind=firstKind;message('Imported '+successes+' run'+(successes===1?'':'s')+(errors.length?' · '+errors.join(' | '):' · data processed locally.'),!!errors.length);}
   else message(errors.join(' | '),true);render();
 }
+async function loadBenchmarkDemo(){
+  if(loading)return;loading=true;$('benchSampleBtn').disabled=true;
+  try{
+    if(runs.some(r=>r.isSynthetic)){kind='benchmark';message('The illustrative comparison demo is already loaded.');render();return;}
+    if(!benchCache){let response=await fetch('./comparison-demo.json');if(!response.ok)throw Error('Comparison demo unavailable.');benchCache=await response.text();}
+    let parsed=importTrace(benchCache,'Example comparison.json').map(r=>({...r,isSynthetic:true,note:'Synthetic illustrative data, not measured hardware results. '+r.note}));
+    addRuns(parsed);kind='benchmark';benchMetric='vllm_output_tps';message('Loaded '+parsed.length+' illustrative benchmark results · synthetic data for demonstration only.');render();
+  }catch(e){message('Unable to load comparison demo: '+e.message,true);}finally{loading=false;$('benchSampleBtn').disabled=false;}
+}
 function renderSidebar(){
   $('runCount').textContent=runs.length;const container=$('runList');container.replaceChildren();
   if(!runs.length){container.append(el('p','upload-hint','No runs. Import a trace or load examples.'));return;}
   for(let r of runs){let div=el('div','run-item');div.style.setProperty('--run-color',r.color);let c=el('input');c.type='checkbox';c.checked=r.selected;c.setAttribute('aria-label','Include '+r.name);c.addEventListener('change',()=>{r.selected=c.checked;render();});
-    let label=el('div');label.append(el('div','run-name',r.name),el('small','run-meta',(r.kind==='latency'?'Latency':'TTFT')+' · '+r.records.length+' rows'));
+    let label=el('div');label.append(el('div','run-name',r.name),el('small','run-meta',r.kind==='benchmark'?r.format+' · '+(r.records.length?r.records.length+' samples':'summary only'):(r.kind==='latency'?'Latency':'TTFT')+' · '+r.records.length+' rows'));
     let clear=el('button','remove','×');clear.title='Remove '+r.name;clear.setAttribute('aria-label',clear.title);clear.onclick=()=>{runs=runs.filter(x=>x.id!==r.id);message('Removed '+r.name+'.');render();};div.append(c,label,clear);container.append(div);}
   $('latencyCount').textContent=runs.filter(r=>r.kind==='latency').length;$('ttftCount').textContent=runs.filter(r=>r.kind==='ttft').length;
 }
@@ -131,7 +140,48 @@ function renderInsights(a,gs){
   }
 }
 function evidence(a){let n=$('evidenceList');n.replaceChildren();if(!a.length){n.append(el('p','muted','No selected runs.'));return;}for(let r of a){let d=el('div','evidence-item'),c=el('div');c.append(el('strong','',r.name),el('p','',r.note||'User-provided local measurements.'));d.append(c);if(r.isDemo&&r.source){let a=el('a','','Original trace');a.href=r.source;a.target='_blank';a.rel='noopener';d.append(a);}n.append(d);}if(a.some(r=>r.isDemo))n.append(el('p','chart-note','Historical KAIST coursework data, October–November 2026. Host and board are different environments; three TTFT repeats per condition provide limited uncertainty evidence. No new hardware execution.'));}
+function selectTab(){
+  for(let [id,k] of [['latencyTab','latency'],['ttftTab','ttft'],['benchmarkTab','benchmark']])$(id).setAttribute('aria-selected',String(kind===k));
+  $('panel').setAttribute('aria-labelledby',kind==='benchmark'?'benchmarkTab':kind==='ttft'?'ttftTab':'latencyTab');
+}
+function plotBenchmark(rows,key){
+  let meta=BENCH_METRICS[key],w=900,l=220,r=w-42,t=32,bot=t+Math.max(156,rows.length*58),h=bot+58;
+  let highest=Math.max(...rows.map(x=>x.metrics[key].value)),hi=highest>0?highest*1.22:1,x=mapScale(0,hi,l,r),s=svg(w,h,meta.label+' by run');
+  xAxis(s,axisTicks(0,hi),x,l,r,t,bot,meta.label+' ('+meta.unit+')');
+  rows.forEach((run,i)=>{let y=t+(bot-t)*(i+.5)/rows.length,entry=run.metrics[key],val=entry.value;
+    label(s,l-10,y+4,String(i+1)+'. '+truncate(run.context?.model??run.name,23),{'text-anchor':'end',fill:'#334c68','font-weight':650});
+    if(val>0)s.append(se('rect',{x:l,y:y-12,width:Math.max(1,x(val)-l),height:24,rx:4,fill:run.color,'fill-opacity':.82}));
+    else point(s,l,y,4,run.color,'Zero reported');
+    label(s,x(val)+9,y+4,num(val,3)+' '+meta.unit,{fill:run.color,'font-weight':700});
+    s.append(se('title',{},run.name+': '+num(val,5)+' '+meta.unit+' ('+entry.basis+')'));
+  });return s;
+}
+function renderBenchmarkMain(){
+  let all=selected(),available=[...new Set(all.flatMap(r=>Object.keys(r.metrics)))];
+  let defaults=['vllm_output_tps','llama_decode_tps','llama_prompt_tps','llama_mixed_tps'];
+  if(!available.includes(benchMetric))benchMetric=defaults.find(k=>available.includes(k))??available[0]??null;
+  let meta=BENCH_METRICS[benchMetric],rows=all.filter(r=>Object.hasOwn(r.metrics,benchMetric)),computed=rows.filter(r=>r.metrics[benchMetric].basis==='computed').length;
+  $('summary').replaceChildren(card('Benchmark results',num(all.length,0),'Selected runs'),card('Available metrics',num(available.length,0),'Separate measurement boundaries'),card('Raw samples',num(all.reduce((n,r)=>n+r.records.length,0),0),'Repetitions or successful requests'),card('Metric coverage',rows.length+'/'+all.length,computed+' computed · '+(rows.length-computed)+' reported'));
+  const options=available.map(key=>[key,(BENCH_METRICS[key].format==='vllm'?'vLLM':'llama.cpp')+' · '+BENCH_METRICS[key].label+' ('+BENCH_METRICS[key].unit+')']);
+  $('chartControls').replaceChildren(...(options.length?[control('Metric',options,benchMetric,v=>{benchMetric=v;renderMain();})]:[]));
+  $('chartTitle').textContent=meta?.label??'Benchmark comparison';
+  $('chartDescription').textContent=meta?(meta.format==='vllm'?'vLLM serving benchmark':'llama.cpp microbenchmark')+' · compare the selected metric across matching workloads.':'Import llama-bench or vLLM JSON results to compare throughput and latency.';
+  $('chartLegend').replaceChildren(...rows.map(r=>{let d=el('span'),i=el('i');i.style.background=r.color;d.append(i,document.createTextNode(r.name));return d;}));
+  $('plot').replaceChildren();if(rows.length)$('plot').append(plotBenchmark(rows,benchMetric));else blank($('plot'),'No benchmark results to compare','Load the illustrative demo or import supported benchmark files.');
+  $('plotNote').textContent=rows.length?'Bars use a zero baseline. '+(all.length-rows.length)+' selected result(s) do not report this metric. Values are not evidence of a controlled speedup.':'No benchmark results are inferred.';
+  $('tableTitle').textContent='Benchmark run comparison';$('tableDescription').textContent='Reported values are preserved. Computed values use actual retained samples; unavailable metrics are not estimated.';
+  let head=el('thead'),tr=el('tr');for(let title of ['Run','Source','Workload / configuration',meta?meta.label+' ('+meta.unit+')':'Metric','Basis']){let th=el('th','',title);th.scope='col';tr.append(th);}head.append(tr);
+  let body=el('tbody');for(let r of all){let row=el('tr'),name=el('td'),dot=el('i','color-dot');dot.style.background=r.color;name.append(dot,document.createTextNode((rows.includes(r)?String(rows.indexOf(r)+1)+'. ':'')+r.name));let m=r.metrics[benchMetric];
+    row.append(name,el('td','',r.format),el('td','bench-context',contextDescription(r)),el('td',m?'':'muted',m?num(m.value,3):'Not available'),el('td','',m?m.basis:'—'));body.append(row);}
+  if(!all.length){let tr=el('tr'),td=el('td','muted','No selected benchmark results.');td.colSpan=5;tr.append(td);body.append(tr);}
+  $('comparison').replaceChildren(head,body);
+  $('insights').replaceChildren();
+  if(all.length){$('insights').append(insight('Metric boundaries','Compare like with like','llama.cpp prompt, generation and mixed token rates are distinct. vLLM measures server-level request and token throughput.'),insight('Data provenance',rows.length?'Reported / computed':'No metric','Reported fields come directly from saved summaries. Computed percentiles use actual available samples. No missing metrics are invented.'));
+    if(all.some(r=>r.isSynthetic||r.note?.startsWith('Synthetic'))) $('insights').append(insight('Illustrative example','Synthetic data','Demo configurations are fictional and intended only to demonstrate the interface. They are not device measurements.'));}
+  evidence(all);$('exportBtn').disabled=!active().length;$('tableExport').disabled=!all.length;$('chartExport').disabled=!rows.length;
+}
 function renderMain(){
+  selectTab();if(kind==='benchmark'){renderBenchmarkMain();return;}
   const list=selected(),a=analyzeRuns(list,warmup),valid=a.filter(r=>r.stats),gs=a.filter(r=>r.stats&&r.kind==='ttft').map(r=>{let groups=promptGroups(r.included);return {...r,groups,jumps:detectJumps(groups,threshold)};});
   // Only TTFT data are grouped by token count.
   const actualGs=kind==='ttft'?gs:[];
@@ -145,21 +195,44 @@ function renderMain(){
   else {p.append(chartMode==='distribution'?plotDistribution(valid):chartMode==='cdf'?plotCDF(valid):plotTrace(valid));$('plotNote').textContent=chartMode==='distribution'?'Line = observed min–max; shaded area = median to P95; markers = median and P95. Log scale improves visibility across orders of magnitude.':chartMode==='cdf'?'Empirical CDF; very long traces are downsampled for display only. Percentile calculations use every included measurement.':'Display downsampling for long traces only. Sequence follows imported rows, not guaranteed wall-clock order.';}
   if(!valid.length)$('plotNote').textContent='No statistics are inferred without measurements.';
   renderInsights(a,actualGs);table(a,actualGs);evidence(a);
-  $('exportBtn').disabled=!active().length;$('tableExport').disabled=!list.length;
+  $('exportBtn').disabled=!active().length;$('tableExport').disabled=!list.length;$('chartExport').disabled=!valid.length;
 }
-function render(){renderSidebar();$('latencyCount').textContent=runs.filter(r=>r.kind==='latency').length;$('ttftCount').textContent=runs.filter(r=>r.kind==='ttft').length;renderMain();}
+function render(){renderSidebar();$('latencyCount').textContent=runs.filter(r=>r.kind==='latency').length;$('ttftCount').textContent=runs.filter(r=>r.kind==='ttft').length;$('benchmarkCount').textContent=runs.filter(r=>r.kind==='benchmark').length;renderMain();}
 function saveDownload(content,name,type){let blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function downloadChart(){
+  const source=$('plot').querySelector('svg');if(!source){message('No chart to export.',true);return;}
+  let clone=source.cloneNode(true),view=source.viewBox.baseVal,w=view.width,h=view.height;
+  let rows=kind==='benchmark'?selected().filter(r=>Object.hasOwn(r.metrics,benchMetric)):analyzeRuns(selected(),warmup).filter(r=>r.stats);
+  let foot=rows.flatMap((r,i)=>{
+    let value=(kind==='benchmark'?String(i+1)+'. ':'')+r.name+(kind==='benchmark'?' · '+contextDescription(r):'');
+    let lines=[];while(value.length>110){let cut=value.lastIndexOf(' ',110);if(cut<30)cut=110;lines.push(value.slice(0,cut));value=value.slice(cut).trim();}
+    if(value)lines.push(value);return lines.map((line,j)=>({line,color:j===0?r.color:null}));
+  });
+  let height=h+96+foot.length*18;
+  let root=se('svg',{viewBox:'0 0 '+w+' '+height,width:w,height,'font-family':'Arial, sans-serif'});
+  root.append(se('rect',{width:w,height,fill:'#ffffff'}),se('text',{x:20,y:27,'font-size':18,'font-weight':700,fill:'#142840'},$('chartTitle').textContent),se('text',{x:20,y:48,'font-size':12,fill:'#61738a'},'EdgeBench · '+(kind==='benchmark'?'Recorded benchmark metrics':'Recorded timing traces')));
+  let group=se('g',{transform:'translate(0 60)'});for(let child of [...clone.childNodes])group.append(child);root.append(group);
+  root.append(se('text',{x:20,y:h+75,'font-size':11,'font-weight':700,fill:'#142840'},'Run key and workload'));
+  foot.forEach(({line,color},i)=>{let y=h+94+i*18;if(color)root.append(se('rect',{x:20,y:y-9,width:9,height:9,rx:2,fill:color}));root.append(se('text',{x:35,y,'font-size':12,fill:'#334c68'},line));});
+  saveDownload(new XMLSerializer().serializeToString(root),'edgebench-'+kind+'-chart.svg','image/svg+xml');message('Chart downloaded as editable vector graphics.');
+}
 function doExport(mode,rs=active()){
-  if(!rs.length){message('Select at least one run to export.',true);return;}
+  if(mode==='raw'||mode==='summary')rs=rs.filter(r=>r.kind!=='benchmark');
+  if(mode==='benchmark')rs=rs.filter(r=>r.kind==='benchmark');
+  if(mode==='prompt')rs=rs.filter(r=>r.kind==='ttft');
+  if(!rs.length){message('Select at least one eligible run to export.',true);return;}
   let date=new Date().toISOString().slice(0,10),stem='edgebench-'+date;
   if(mode==='md')saveDownload(reportMarkdown(rs,warmup,threshold),stem+'-report.md','text/markdown');
   if(mode==='summary')saveDownload(summaryCSV(rs,warmup),stem+'-summary.csv','text/csv');
+  if(mode==='benchmark')saveDownload(benchmarkCSV(rs),stem+'-benchmarks.csv','text/csv');
   if(mode==='prompt')saveDownload(promptCSV(rs,threshold),stem+'-prompt-conditions.csv','text/csv');
   if(mode==='raw')saveDownload(normalizedCSV(rs),stem+'-measurements.csv','text/csv');
-  if(mode==='json')saveDownload(JSON.stringify({format:'edgebench-session-v1',description:'All times in ms',warmup,threshold,runs:rs.map(({id,color,selected,isDemo,...r})=>r)},null,2),stem+'-session.json','application/json');
+  if(mode==='json')saveDownload(JSON.stringify({format:'edgebench-session-v2',description:'Timing traces use ms; benchmark metric units follow the catalog',warmup,threshold,runs:rs.map(({id,color,selected,isDemo,...r})=>r)},null,2),stem+'-session.json','application/json');
   message('Exported '+rs.length+' selected run'+(rs.length===1?'':'s')+'.');
 }
 $('latencyTab').addEventListener('click',()=>{kind='latency';renderMain();});$('ttftTab').addEventListener('click',()=>{kind='ttft';renderMain();});
+$('benchmarkTab').addEventListener('click',()=>{kind='benchmark';renderMain();});
+$('benchSampleBtn').addEventListener('click',loadBenchmarkDemo);$('chartExport').onclick=downloadChart;
 $('sampleBtn').addEventListener('click',loadDemo);$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=()=>{importFiles([...$('fileInput').files]);$('fileInput').value='';};
 for(let type of ['dragenter','dragover'])$('dropZone').addEventListener(type,e=>{e.preventDefault();$('dropZone').classList.add('drag');});
 for(let type of ['dragleave','drop'])$('dropZone').addEventListener(type,e=>{e.preventDefault();$('dropZone').classList.remove('drag');if(type==='drop')importFiles([...e.dataTransfer.files]);});
@@ -169,6 +242,6 @@ $('exportBtn').onclick=()=>$('exportMenu').hidden=!$('exportMenu').hidden;
 $('exportMenu').addEventListener('click',e=>{let mode=e.target.dataset.export;if(mode){doExport(mode);$('exportMenu').hidden=true;}});
 document.addEventListener('click',e=>{if(!e.target.closest('.export-group'))$('exportMenu').hidden=true;});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('exportMenu').hidden=true;});
-$('tableExport').onclick=()=>doExport(kind==='ttft'?'prompt':'summary',selected());
+$('tableExport').onclick=()=>doExport(kind==='benchmark'?'benchmark':kind==='ttft'?'prompt':'summary',selected());
 $('helpBtn').onclick=()=>$('helpDialog').showModal();$('helpDone').onclick=$('closeHelp').onclick=()=>$('helpDialog').close();
 render();loadDemo();

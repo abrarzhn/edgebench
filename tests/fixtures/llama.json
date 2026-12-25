@@ -1,0 +1,1 @@
+[{"model_filename":"model-q4.gguf","model_type":"Q4","backends":"CUDA","gpu_info":"Example GPU","n_prompt":0,"n_gen":128,"n_batch":512,"n_threads":8,"samples_ns":[1000000000,2000000000],"samples_ts":[128,64],"avg_ns":1500000000,"avg_ts":96}]
