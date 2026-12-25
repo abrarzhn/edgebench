@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EdgeBench | Inference benchmark analyzer</title>
+<meta name="description" content="Compare inference traces, explore latency distributions and detect LLM prefill jumps. Local-first benchmark analysis with exportable reports.">
+<meta name="theme-color" content="#101d32"><link rel="icon" href="./icon.svg" type="image/svg+xml"><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="./" aria-label="EdgeBench home"><span class="logo" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none"><path d="M8 25V19M18 25V11M28 25V15" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><path d="M5 28h26" stroke="currentColor" stroke-width="1.4" opacity=".45"/></svg></span><span>Edge<span class="brandaccent">Bench</span><small>INFERENCE LAB</small></span></a>
+  <div class="top-actions"><span class="privacy"><span class="privacy-dot"></span> Local processing</span><button class="quiet" id="helpBtn" type="button">How it works</button><a class="quiet source-link" href="https://github.com/abrarzhn/edgebench" target="_blank" rel="noopener">Source code</a></div>
+</header>
+<div class="shell">
+<aside class="sidebar" aria-label="Benchmark workspace">
+  <div class="aside-head"><span class="eyebrow">WORKSPACE</span><button class="ghost mini" id="clearBtn" title="Clear all runs">Clear</button></div>
+  <div class="upload-zone" id="dropZone"><div class="upload-icon" aria-hidden="true">⇧</div><strong>Import traces</strong><p>Drop CSV, JSON or JSONL files</p><button class="primary import-btn" id="importBtn">Choose files</button><input type="file" id="fileInput" accept=".csv,.json,.jsonl,text/csv,application/json" multiple hidden></div>
+  <p class="upload-hint">Data stays on this device. No login required.</p>
+  <div class="sample-row"><div><strong>KAIST benchmark archive</strong><small>Real hardware measurements</small></div><button id="sampleBtn" class="ghost mini">Load</button></div>
+  <div class="aside-divider"></div>
+  <div class="aside-head"><span class="eyebrow">RUNS</span><span class="run-count" id="runCount">0</span></div>
+  <div id="runList" class="run-list"></div>
+  <div class="sidebar-bottom"><button id="templateBtn" class="quiet">Download CSV template</button><a class="quiet" href="https://github.com/abrarzhn/edgebench/issues/new?title=EdgeBench%20feedback" target="_blank" rel="noopener">Share feedback</a></div>
+</aside>
+<main>
+  <div class="main-heading"><div><p class="eyebrow accent">PERFORMANCE WORKBENCH</p><h1>Make sense of your inference traces.</h1><p class="subtitle">Compare runs, understand tail latency, and turn measurements into evidence.</p></div><div class="export-group"><button class="secondary" id="exportBtn"><span aria-hidden="true">↓</span> Export report</button><div id="exportMenu" class="export-menu" hidden><button data-export="md">Markdown report</button><button data-export="summary">Summary CSV</button><button data-export="raw">Normalized measurements CSV</button><button data-export="json">Session JSON</button></div></div></div>
+  <div class="status-line" id="status" role="status" aria-live="polite">Loading benchmark archive…</div>
+  <div class="tabs" role="tablist" aria-label="Analysis mode"><button id="latencyTab" role="tab" aria-selected="true" aria-controls="panel" data-kind="latency"><span class="tab-icon">▥</span> Inference latency <span id="latencyCount"></span></button><button id="ttftTab" role="tab" aria-selected="false" aria-controls="panel" data-kind="ttft"><span class="tab-icon">⌁</span> LLM prompt sweep <span id="ttftCount"></span></button></div>
+  <section id="panel" role="tabpanel" aria-labelledby="latencyTab">
+    <div id="summary" class="metric-grid"></div>
+    <section class="chart-panel panel">
+      <div class="panel-heading"><div><h2 id="chartTitle">Latency distribution</h2><p id="chartDescription">Compare execution-time distributions.</p></div><div id="chartControls" class="chart-controls"></div></div>
+      <div id="chartLegend" class="legend"></div>
+      <div class="plot-wrap" id="plot" role="img" aria-label="Benchmark comparison chart"></div>
+      <div id="plotNote" class="chart-note"></div>
+    </section>
+    <section id="insights" class="insight-grid"></section>
+    <section class="panel table-panel"><div class="panel-heading"><div><h2 id="tableTitle">Run comparison</h2><p id="tableDescription">All values are computed from selected measurement rows.</p></div><button class="ghost" id="tableExport">Export CSV</button></div><div class="table-scroll"><table id="comparison"></table></div></section>
+    <section id="evidence" class="panel evidence-panel"><div class="panel-heading"><div><h2>Measurement provenance</h2><p>Keep benchmark results in context.</p></div></div><div id="evidenceList"></div></section>
+  </section>
+  <footer>EdgeBench · Project by <a href="https://github.com/abrarzhn" target="_blank" rel="noopener">Mohammad Abrar Zahin</a> · KAIST <span>Version 1.0</span></footer>
+</main>
+</div>
+<dialog id="helpDialog"><div class="dialog-heading"><div><p class="eyebrow accent">GET STARTED</p><h2>Analyze your own traces</h2></div><button id="closeHelp" class="ghost" aria-label="Close help">✕</button></div><p>Use the included real device data to explore the dashboard, or import your own files. EdgeBench analyzes existing measurements; it does not execute models.</p><h3>Supported imports</h3><ul><li>CSV: <code>run,latency_ms</code> for execution latency. Units may also be <code>ns</code>, <code>us</code> or <code>s</code>.</li><li>CSV: <code>run,prompt_tokens,ttft_ms</code> for LLM time to first token.</li><li>Qualcomm QNN profiler CSV: NETRUN EXECUTE events only; backend duplicates and startup events are excluded.</li><li>Genie profile JSON/JSONL, row-object JSON arrays or an exported EdgeBench session.</li></ul><h3>Analysis methodology</h3><p>Percentiles use linear interpolation (type 7). Sample standard deviation uses n−1. Warmup removes the first rows of each inference latency run. TTFT groups by actual token count and shows min/median/max. Jump detection uses a selected relative threshold plus a 2 ms minimum; flags are observations, not proof of runtime internals.</p><p><strong>Important:</strong> compare equivalent workloads, batch sizes and measurement boundaries. Inverse latency is not end-to-end throughput. No file contents leave the browser.</p><button class="primary" id="helpDone">Got it</button></dialog>
+<script type="module" src="./app.mjs"></script>
+</body></html>
